@@ -1,7 +1,7 @@
 {
-  "last_sync": "2026-12-04T13:40:02Z",
+  "last_sync": "2026-12-07T14:50:30Z",
   "upstreams": {
-    "hugegraph": "19da787c1276f18f2ce3162f1cc9128ccafbbc9d",
+    "hugegraph": "a60399a260c68977776f1add6044983669610bbb",
     "hugegraph-ai": "ced98413a3edfc1b97a648d6d8a94f6088855fcf",
     "hugegraph-computer": "cc990987d2932fe269948e197a82d73da6869494",
     "hugegraph-toolchain": "20807295eed25d8c135bb1d10ab456d4f4523ecb",
