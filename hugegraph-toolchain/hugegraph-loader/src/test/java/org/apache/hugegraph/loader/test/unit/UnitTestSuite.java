@@ -26,6 +26,7 @@ import org.junit.runners.Suite;
 @RunWith(Suite.class)
 @Suite.SuiteClasses({
         LineTest.class,
+        VertexPrefilterTest.class,
         FileLineFetcherTest.class,
         FileReaderTest.class,
         GraphReaderTest.class,
@@ -46,6 +47,7 @@ import org.junit.runners.Suite;
         MappingConverterTest.class,
         LoadProgressTest.class,
         DryRunTest.class,
+        CsvResumeTest.class,
         RangesTimerTest.class,
         FlinkSinkSerializationTest.class,
         org.apache.hugegraph.loader.flink.HugeGraphSinkTest.class,

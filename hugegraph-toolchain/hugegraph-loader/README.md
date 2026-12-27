@@ -151,6 +151,24 @@ Paths in the argument file resolve from the working directory. Protect files con
 the credentials can then stay out of the process arguments. Imports need a writable mapping directory
 for progress output. Copy a mapping mounted from a read-only Kubernetes ConfigMap to a writable volume first.
 
+#### Resume a local CSV import
+
+Use one uncompressed CSV input (a file or directory) with the standard Loader defaults.
+Keep the mapping, input files, target graph and progress directory unchanged between runs.
+For example, set `--max-read-lines 1000` on the first run. All readers share this limit.
+Run the same command with `--incremental-mode true` and remove the limit to finish the input.
+
+At a read limit or an orderly shutdown, the Loader stops reading and drains pending writes
+before saving progress. A file at the exact limit can be checked for end of input on the next run.
+Reaching a read or parse error limit drains the valid rows and reports failure. Inspect the error log
+separately. Replay with `--failure-mode true` leaves the source checkpoint intact. The error log
+deduplicates identical failed rows, so check additive values before replaying them.
+
+If the process is killed, shutdown times out or a write has an unknown outcome, reconcile the graph
+before resuming. Repeating an additive update can change its value. This procedure does not apply
+to split or compressed files, direct or restore mode, a separate vertex pass, data clearing, input
+ranges, vertex filtering, edge limits or generated short IDs.
+
 #### Preview an import
 
 With `--dry-run true`, the standalone Loader reads the existing target graph schema and parses the selected input.
@@ -163,6 +181,29 @@ schema script's `primaryKeys(...)` call, so preview rejects the implicit mapping
 
 The preview rejects live Kafka sources to protect consumer group state and offsets. You can preview local
 failure-file replay with `--failure-mode true`, including for mappings originally sourced from Kafka.
+
+#### Retry failed rows
+
+Correct the data lines in each `.error` file, leaving the diagnostic lines and `.header` files in place.
+Each diagnostic has one data line, including values starting with `#` or `//`. A missing row or
+unexpected diagnostic stops the replay. New diagnostics escape line breaks. For older files with
+multiline messages, compare each pending row with the source and the graph before replay. A missing
+row cannot be recovered from the message alone. Do not edit files or start another load during replay.
+
+Run the original mapping with `--failure-mode true` against the same graph. Keep a separate failure
+directory for each target. A live replay rejects `--clear-all-data` because pending rows cannot
+restore the rows already loaded into the graph. A live replay must read entire inputs. Omit
+`--max-read-lines`, `--start-file` and `--end-file`. For a limited preview, add `--dry-run true`.
+
+After the readers and inserts finish, each fully processed input keeps only the rows that still failed.
+An empty `.error` means that input is done. It will be skipped while you correct the other inputs.
+
+Previews, filtered replays and inputs with skipped mappings keep their previous failure files.
+An interrupted replay may already have written some rows before it stops. Each failure file is
+replaced separately. After an interruption or a cleanup error, check the graph and each failure
+file before retrying additive updates. Otherwise a retry can apply the same value twice.
+
+Identical failed lines share one log entry, so replay cannot reconstruct their original multiplicity.
 
 #### Vertex IDs for new imports
 
@@ -191,6 +232,12 @@ A network failure can leave a mode change applied without a successful response.
 failure and logs an error naming the graph and warning that it may still be in `LOADING` mode. Cleanup leaves the
 unconfirmed mode unchanged. Inspect the graph mode and confirm there are no active imports before explicitly
 restoring `NONE` mode; an unconfirmed request cannot be rolled back automatically.
+
+#### Vertex prefilter
+
+Use `--use-prefilter true` to submit the first validated vertex for each label and ID within an import.
+The parser compares text IDs by value, preserves ID types, and records a vertex only after the row passes
+validation. Each Loader invocation has its own state, and each Spark partition tracks its own vertices.
 
 #### Concurrent imports and graph mode
 
