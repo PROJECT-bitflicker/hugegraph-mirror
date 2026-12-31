@@ -1,10 +1,10 @@
 {
-  "last_sync": "2026-12-31T16:04:23Z",
+  "last_sync": "2026-12-31T16:04:25Z",
   "upstreams": {
     "hugegraph": "1cd627c178eda96ec2235f3c1771f2d34dcc155a",
     "hugegraph-ai": "1e2c09edda985e5f59024627800ee00f1c45939d",
     "hugegraph-computer": "7e12717f490e45b8848620d6369971a81bc83577",
     "hugegraph-toolchain": "369b11d4d20eb8d6ae69fa1261c14f01a908ae60",
-    "hugegraph-doc": "dcb05c94acc00e89b4342b4292b634d8d06fec55"
+    "hugegraph-doc": "2abba3c95e77025ed6329316fd2ff86f8e1f72a9"
   }
 }

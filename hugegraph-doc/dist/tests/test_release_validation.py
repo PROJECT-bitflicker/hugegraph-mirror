@@ -629,6 +629,43 @@ class ReleaseValidationTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Undocumented binary file: ./docs/images/compiled.jar", result.stdout)
 
+    def test_google_proto_glob_checks_root_and_nested_headers(self):
+        licenses = self.root / "LICENSE"
+        pattern = "vermeer/tools/protoc/*/include/google/protobuf/**/*.proto"
+        includes = self.root / "vermeer/tools/protoc/linux64/include/google/protobuf"
+        (includes / "compiler").mkdir(parents=True)
+        files = [includes / "any.proto", includes / "compiler/plugin.proto"]
+        notice = """// Copyright 2008 Google Inc.
+// Redistribution and use in source and binary forms
+// Redistributions of source code must retain
+// Redistributions in binary form must reproduce
+// Neither the name of Google Inc.
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+// OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+"""
+        for path in files:
+            path.write_text(notice)
+        licenses.write_text("  " + pattern + "\n")
+        SMOKE.source_headers(self.root)
+        for path in files:
+            path.write_text("// Licensed to the Apache Software Foundation licenses/LICENSE-2.0\n" + notice)
+            with self.assertRaisesRegex(RuntimeError, "unexpected ASF header"):
+                SMOKE.source_headers(self.root)
+            path.write_text(notice.replace("Neither the name of Google Inc.", ""))
+            with self.assertRaisesRegex(RuntimeError, "missing Google Protobuf BSD"):
+                SMOKE.source_headers(self.root)
+            path.write_text(notice)
+        outside = self.root / "any.proto"
+        outside.write_text(notice)
+        with self.assertRaisesRegex(RuntimeError, "any.proto: missing ASF"):
+            SMOKE.source_headers(self.root)
+        outside.unlink()
+        licenses.write_text("**/*.proto")
+        with self.assertRaisesRegex(RuntimeError, "missing third-party attribution"):
+            SMOKE.source_headers(self.root)
+        licenses.write_text("\n".join(str(p.relative_to(self.root)) for p in files))
+        SMOKE.source_headers(self.root)
+
     def test_ai_source_accepts_empty_inline_typing_markers(self):
         for location in ("hugegraph-llm-sdk/src/hugegraph_llm_sdk",
                          "hugegraph-mcp/hugegraph_mcp",
@@ -1172,8 +1209,18 @@ class ReleaseValidationTest(unittest.TestCase):
                 metadata.append(f"{name}>selected-staging=")
             (directory / "_remote.repositories").write_text("\n".join(metadata))
         distribution = self.root / "distribution"
+        with self.assertRaisesRegex(RuntimeError, "Missing Toolchain distribution"):
+            SMOKE.staging_origin(str(self.root / "m2"), "1.8.0", str(distribution), staging_url)
         (distribution / "lib").mkdir(parents=True)
+        with self.assertRaisesRegex(RuntimeError, "No distribution libraries found"):
+            SMOKE.staging_origin(str(self.root / "m2"), "1.8.0", str(distribution), staging_url)
+        (distribution / "lib/unrelated-1.0.jar").write_bytes(b"third-party")
         SMOKE.staging_origin(str(self.root / "m2"), "1.8.0", str(distribution), staging_url)
+        extra = distribution / "lib/hg-pd-new-1.8.0.jar"
+        extra.write_bytes(b"additional SDK")
+        with self.assertRaises(FileNotFoundError):
+            SMOKE.staging_origin(str(self.root / "m2"), "1.8.0", str(distribution), staging_url)
+        extra.unlink()
         qualified = "selected-staging-" + hashlib.sha1(staging_url.encode()).hexdigest()
         for artifact in sdk:
             metadata = self.root / "m2/org/apache/hugegraph" / artifact / "1.8.0/_remote.repositories"
@@ -1306,6 +1353,33 @@ class ReleaseValidationTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 SMOKE.check_revision(pom, "1.8.0")
 
+    def test_signed_core_is_partial_and_requires_signatures(self):
+        for stem in ("apache-hugegraph", "apache-hugegraph-toolchain"):
+            for suffix in ("", "-src"):
+                f = self.root / f"{stem}-1.8.0{suffix}.tar.gz"
+                f.write_bytes(b"test")
+                Path(str(f) + ".sha512").write_text(hashlib.sha512(b"test").hexdigest())
+        (self.root / "apache-hugegraph-ai-1.8.0-src.tar.gz").touch()
+        code = (f'DIST_DIR={shlex.quote(str(self.root))}; RUN_DIR=$DIST_DIR; RELEASE_VERSION=1.8.0; '
+                'STAGING_REPOSITORY=https://repository.apache.org/content/repositories/orgapachehugegraph-1177/; '
+                'SIGNED_CORE=1; require_packages; ')
+        result = self.shell(code + 'verify_integrity')
+        self.assertIn("Missing signature", result.stdout)
+        self.assertNotEqual(result.returncode, 0)
+        result = self.shell(code + 'VALIDATION_COMPLETE=1; summary 0')
+        self.assertIn("Packages selected: 4", result.stdout)
+        self.assertIn("SIGNED CORE CHECKS PASSED", result.stdout)
+        self.assertNotIn("AUTOMATED RELEASE CHECKS PASSED", result.stdout)
+        self.assertNotEqual(self.shell(code + "WITH_AI=1; require_packages").returncode, 0)
+
+    def test_parallel_build_waits_for_both_and_propagates_errors(self):
+        for code1, code2 in [(0, 0), (7, 0), (0, 8), (7, 8)]:
+            result = self.shell(f'RUN_DIR={shlex.quote(str(self.root))}; SIGNED_CORE=1; '
+                                'build_module() { if [[ $2 == server ]]; then return ' + str(code1) +
+                                '; else return ' + str(code2) + '; fi; }; build_core server toolchain')
+            self.assertEqual(result.returncode, code1 or code2, result.stdout + result.stderr)
+            self.assertIn(f"Server={code1} Toolchain={code2}", result.stdout)
+
     def test_ci_matrix_and_preflight(self):
         workflow = (DIST.parent / ".github/workflows/validate-release.yml").read_text()
         prepare = textwrap.dedent(workflow.split("run: |\n", 1)[1].split("\n  validate:", 1)[0])
@@ -1320,6 +1394,11 @@ class ReleaseValidationTest(unittest.TestCase):
                 return result.stdout
             return json.loads(dict(line.split("=", 1) for line in output.read_text().splitlines())["value"])
         platforms = ["ubuntu-latest", "ubuntu-26.04-arm", "macos-latest"]
+        url = "https://repository.apache.org/content/repositories/orgapachehugegraph-1177/"
+        self.assertEqual(plan("signed-core", STAGING_REPOSITORY=url), ["ubuntu-latest"])
+        self.assertEqual(plan("signed-core", STAGING_REPOSITORY=url, ALL_PLATFORMS="true"), platforms)
+        self.assertIn("specific", plan("signed-core"))
+        self.assertIn("excludes extras", plan("signed-core", OPTIONAL_COMPONENTS="ai"))
         self.assertEqual(plan("rc"), platforms)
         self.assertEqual(plan("rc", INPUT_YEAR="2027"), platforms)
         self.assertIn("year=2027", output.read_text().splitlines())
